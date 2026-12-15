@@ -304,3 +304,20 @@ body {
   30% { opacity: 1; transform: translateY(-14px) scale(1.25); }
   100% { opacity: 0; transform: translateY(-48px) scale(1); }
 }
+
+/* Custom Distinct Player Markers */
+.player-pin {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.player-pin.self {
+  background: #2563eb;
+}
+
+.player-pin.friend {
+  background: #f97316;
+}

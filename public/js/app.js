@@ -222,14 +222,23 @@ function buildPrankPopup(userId, targetName) {
   return container;
 }
 
+function createPlayerIcon(isSelf) {
+  return L.divIcon({
+    className: 'player-pin-wrapper',
+    html: `<div class="player-pin ${isSelf ? 'self' : 'friend'}"></div>`,
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+  });
+}
+
 function updateMarker(id, lat, lng, displayName, isSelf) {
   const tooltipText = formatTooltip(displayName, id);
   if (markers[id]) {
     markers[id].setLatLng([lat, lng]);
     markers[id].setTooltipContent(tooltipText);
   } else {
-    const marker = L.marker([lat, lng]).addTo(map);
-    marker.bindTooltip(tooltipText, { permanent: true, direction: 'top' });
+    const marker = L.marker([lat, lng], { icon: createPlayerIcon(isSelf) }).addTo(map);
+    marker.bindTooltip(tooltipText, { permanent: true, direction: 'top', offset: [0, -10] });
     if (!isSelf) {
       marker.bindPopup(buildPrankPopup(id, displayName));
     }
