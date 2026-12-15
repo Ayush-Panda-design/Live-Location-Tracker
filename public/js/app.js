@@ -71,11 +71,21 @@ function playPrankSound(soundType) {
   }
 }
 
-// Collapsible Chaos Panel
+// Collapsible Chaos Panel & Fit All Players
 document.getElementById('togglePanelBtn').addEventListener('click', (e) => {
   const body = document.getElementById('gamePanelBody');
   const collapsed = body.classList.toggle('collapsed');
   e.target.innerText = collapsed ? '+' : '−';
+});
+
+document.getElementById('fitAllBtn').addEventListener('click', () => {
+  const latLngs = Object.values(markers).map((m) => m.getLatLng());
+  if (latLngs.length === 0) return;
+  if (latLngs.length === 1) {
+    map.flyTo(latLngs[0], 15);
+  } else {
+    map.fitBounds(L.latLngBounds(latLngs), { padding: [50, 50] });
+  }
 });
 
 // Initialize Map
@@ -87,6 +97,8 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
 const markers = {};
 const playerMeta = {}; // { [userId]: { username, roast, customStatus } }
 let centeredOnce = false;
+let isAdmin = false;
+let latestBoard = [];
 
 // Initialize Socket.io
 const socket = io({
@@ -125,6 +137,11 @@ socket.on('connect', () => {
   } else {
     alert('Geolocation is not supported by this browser.');
   }
+});
+
+socket.on('auth-info', ({ isAdmin: adminFlag }) => {
+  isAdmin = !!adminFlag;
+  renderLeaderboard(latestBoard);
 });
 
 socket.on('active-players', (players) => {
@@ -279,13 +296,14 @@ function addChaosFeedItem(msg) {
 }
 
 function renderLeaderboard(board) {
+  latestBoard = board || [];
   const list = document.getElementById('leaderboardList');
-  if (!board || board.length === 0) {
+  if (!latestBoard.length) {
     list.innerHTML = '<div class="empty-note">Waiting for players...</div>';
     return;
   }
   list.innerHTML = '';
-  board.forEach((p, idx) => {
+  latestBoard.forEach((p, idx) => {
     const row = document.createElement('div');
     row.className = 'leaderboard-row';
     row.style.cursor = 'pointer';
@@ -299,10 +317,26 @@ function renderLeaderboard(board) {
     });
     const nameSpan = document.createElement('span');
     nameSpan.innerText = `${idx + 1}. ${p.username}`;
+
+    const rightSpan = document.createElement('span');
     const scoreSpan = document.createElement('span');
     scoreSpan.innerText = `🥧 ${p.hitsGiven} · 💥 ${p.hitsReceived}`;
+    rightSpan.appendChild(scoreSpan);
+
+    if (isAdmin && p.username !== username) {
+      const removeBtn = document.createElement('button');
+      removeBtn.className = 'remove-player-btn';
+      removeBtn.innerText = '✕';
+      removeBtn.title = `Remove ${p.username} from board`;
+      removeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        socket.emit('remove-player', p.userId);
+      });
+      rightSpan.appendChild(removeBtn);
+    }
+
     row.appendChild(nameSpan);
-    row.appendChild(scoreSpan);
+    row.appendChild(rightSpan);
     list.appendChild(row);
   });
 }

@@ -104,8 +104,11 @@ app.post('/api/auth/signup', async (req, res) => {
     const user = new User({ username: rawUsername, email: rawEmail, password: hashedPassword });
     await user.save();
 
-    const token = jwt.sign({ userId: user._id, username: user.username }, process.env.JWT_SECRET, { expiresIn: '24h' });
-    res.json({ token, username: user.username });
+const ADMIN_EMAIL = 'ayushnetwok25@gmail.com';
+
+    const isAdmin = rawEmail === ADMIN_EMAIL;
+    const token = jwt.sign({ userId: user._id, username: user.username, email: user.email, isAdmin }, process.env.JWT_SECRET, { expiresIn: '24h' });
+    res.json({ token, username: user.username, isAdmin });
   } catch (error) {
     console.error('Signup Error:', error);
     if (error.code === 11000) {
@@ -139,13 +142,14 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(400).json({ error: 'Invalid credentials' });
     }
 
+    const isAdmin = (user.email || '').toLowerCase() === 'ayushnetwok25@gmail.com';
     const token = jwt.sign(
-      { userId: user._id, username: user.username },
+      { userId: user._id, username: user.username, email: user.email, isAdmin },
       process.env.JWT_SECRET,
       { expiresIn: '24h' }
     );
 
-    res.json({ token, username: user.username });
+    res.json({ token, username: user.username, isAdmin });
 
   } catch (error) {
     console.error('Login Error:', error);
@@ -263,15 +267,15 @@ function computeAutoRoast(player, lat, lng, now) {
   return player.roast || '📍 Chilling';
 }
 
-let kafkaConsumersReady = false;
-
 // Socket.io Events
 io.on('connection', (socket) => {
-  const { userId, username } = socket.user;
+  const { userId, username, isAdmin } = socket.user;
   console.log(`User connected: ${username} (${socket.id})`);
 
   const player = getOrCreatePlayer(userId, username);
   player.online = true;
+
+  socket.emit('auth-info', { isAdmin: !!isAdmin });
 
   // Send all currently online players' last known locations to the newly connected user
   const activePlayers = Array.from(playerStats.values())
@@ -310,13 +314,33 @@ io.on('connection', (socket) => {
       timestamp: now
     };
 
-    // Broadcast directly if Kafka consumers are not running so users always see each other
-    if (!kafkaConsumersReady) {
-      io.emit('location-update', locationData);
-    }
+    // Always broadcast live location immediately over Socket.io
+    io.emit('location-update', locationData);
 
-    // Send to Kafka
+    // Also send to Kafka for async DB persistence
     await sendLocationUpdate(locationData);
+  });
+
+  socket.on('remove-player', (targetUserId) => {
+    if (!isAdmin || !targetUserId || targetUserId === userId) return;
+    const target = playerStats.get(targetUserId);
+    if (!target) return;
+
+    const removedName = target.username;
+    playerStats.delete(targetUserId);
+    io.emit('user-disconnected', { userId: targetUserId });
+    io.emit('game-leaderboard', getLeaderboard());
+    io.emit('prank-event', {
+      fromUserId: userId,
+      fromUsername: username,
+      targetUserId,
+      targetUsername: removedName,
+      type: 'kick',
+      emoji: '🗑️',
+      sound: 'splat',
+      message: `🗑️ ${username} removed ${removedName} from the board!`,
+      leaderboard: getLeaderboard(),
+    });
   });
 
   socket.on('throw-prank', ({ targetUserId, type }) => {
@@ -369,7 +393,6 @@ const startServer = async () => {
   try {
     await connectProducer();
     await startConsumers(io);
-    kafkaConsumersReady = true;
   } catch (err) {
     console.error('Kafka initialization failed:', err.message);
     // Server still starts even if Kafka is down

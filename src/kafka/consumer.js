@@ -30,13 +30,9 @@ const startConsumers = async (io) => {
   await socketConsumer.subscribe({ topic: 'location-updates', fromBeginning: false });
   await dbConsumer.subscribe({ topic: 'location-updates', fromBeginning: false });
 
-  // Socket Consumer
+  // Socket Consumer (logged only; server.js broadcasts location-update immediately)
   await socketConsumer.run({
-    eachMessage: async ({ topic, partition, message }) => {
-      const data = JSON.parse(message.value.toString());
-      // Broadcast to all other connected clients
-      io.emit('location-update', data);
-    },
+    eachMessage: async () => {},
   });
 
   // Database Consumer
