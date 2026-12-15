@@ -4,7 +4,26 @@ const Location = require('../models/Location');
 const socketConsumer = kafka.consumer({ groupId: 'socket-broadcast-group' });
 const dbConsumer = kafka.consumer({ groupId: 'db-persistence-group' });
 
+const ensureTopicExists = async (topic) => {
+  const admin = kafka.admin();
+  try {
+    await admin.connect();
+    const existingTopics = await admin.listTopics();
+    if (!existingTopics.includes(topic)) {
+      await admin.createTopics({
+        topics: [{ topic, numPartitions: 1, replicationFactor: 1 }],
+        waitForLeaders: true,
+      });
+      console.log(`Created Kafka topic: ${topic}`);
+    }
+  } finally {
+    await admin.disconnect().catch(() => {});
+  }
+};
+
 const startConsumers = async (io) => {
+  await ensureTopicExists('location-updates');
+
   await socketConsumer.connect();
   await dbConsumer.connect();
 

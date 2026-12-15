@@ -22,21 +22,25 @@ const io = new Server(server, {
   }
 });
 
-// Setup Redis Adapter for Socket.io
-const pubClient = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
-const subClient = pubClient.duplicate();
+// Setup Redis Adapter for Socket.io (only when REDIS_URL is configured)
+if (process.env.REDIS_URL) {
+  const pubClient = createClient({ url: process.env.REDIS_URL });
+  const subClient = pubClient.duplicate();
 
-pubClient.on('error', (err) => console.error('Redis pubClient error:', err.message));
-subClient.on('error', (err) => console.error('Redis subClient error:', err.message));
+  pubClient.on('error', (err) => console.error('Redis pubClient error:', err.message));
+  subClient.on('error', (err) => console.error('Redis subClient error:', err.message));
 
-Promise.all([pubClient.connect(), subClient.connect()])
-  .then(() => {
-    io.adapter(createAdapter(pubClient, subClient));
-    console.log('Redis Adapter connected to Socket.io');
-  })
-  .catch((err) => {
-    console.error('Redis connection failed (Socket.io running without Redis adapter):', err.message);
-  });
+  Promise.all([pubClient.connect(), subClient.connect()])
+    .then(() => {
+      io.adapter(createAdapter(pubClient, subClient));
+      console.log('Redis Adapter connected to Socket.io');
+    })
+    .catch((err) => {
+      console.error('Redis connection failed (Socket.io running without Redis adapter):', err.message);
+    });
+} else {
+  console.log('REDIS_URL not set; Socket.io running without Redis adapter');
+}
 
 // Middleware
 app.use(cors());
