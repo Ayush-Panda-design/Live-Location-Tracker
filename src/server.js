@@ -263,13 +263,29 @@ function computeAutoRoast(player, lat, lng, now) {
   return player.roast || '📍 Chilling';
 }
 
+let kafkaConsumersReady = false;
+
 // Socket.io Events
 io.on('connection', (socket) => {
   const { userId, username } = socket.user;
   console.log(`User connected: ${username} (${socket.id})`);
 
   const player = getOrCreatePlayer(userId, username);
-  socket.emit('game-leaderboard', getLeaderboard());
+  player.online = true;
+
+  // Send all currently online players' last known locations to the newly connected user
+  const activePlayers = Array.from(playerStats.values())
+    .filter((p) => p.online && p.userId !== userId && typeof p.lastLat === 'number' && typeof p.lastLng === 'number')
+    .map((p) => ({
+      userId: p.userId,
+      username: p.username,
+      lat: p.lastLat,
+      lng: p.lastLng,
+      roast: p.roast,
+      customStatus: p.customStatus,
+    }));
+  socket.emit('active-players', activePlayers);
+  io.emit('game-leaderboard', getLeaderboard());
 
   socket.on('send-location', async (data) => {
     if (typeof data?.lat !== 'number' || typeof data?.lng !== 'number') return;
@@ -293,6 +309,11 @@ io.on('connection', (socket) => {
       lng: data.lng,
       timestamp: now
     };
+
+    // Broadcast directly if Kafka consumers are not running so users always see each other
+    if (!kafkaConsumersReady) {
+      io.emit('location-update', locationData);
+    }
 
     // Send to Kafka
     await sendLocationUpdate(locationData);
@@ -338,6 +359,7 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     console.log(`User disconnected: ${username}`);
+    player.online = false;
     io.emit('user-disconnected', { userId });
   });
 });
@@ -347,6 +369,7 @@ const startServer = async () => {
   try {
     await connectProducer();
     await startConsumers(io);
+    kafkaConsumersReady = true;
   } catch (err) {
     console.error('Kafka initialization failed:', err.message);
     // Server still starts even if Kafka is down

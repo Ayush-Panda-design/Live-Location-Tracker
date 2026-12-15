@@ -127,6 +127,19 @@ socket.on('connect', () => {
   }
 });
 
+socket.on('active-players', (players) => {
+  if (!Array.isArray(players)) return;
+  players.forEach((p) => {
+    if (p.username === username) return;
+    playerMeta[p.userId] = {
+      username: p.username,
+      roast: p.roast || '📍 Chilling',
+      customStatus: p.customStatus || '',
+    };
+    updateMarker(p.userId, p.lat, p.lng, p.username, false);
+  });
+});
+
 socket.on('location-update', (data) => {
   if (data.username === username) return;
   if (!playerMeta[data.userId]) {
@@ -266,6 +279,15 @@ function renderLeaderboard(board) {
   board.forEach((p, idx) => {
     const row = document.createElement('div');
     row.className = 'leaderboard-row';
+    row.style.cursor = 'pointer';
+    row.title = 'Click to locate on map';
+    row.addEventListener('click', () => {
+      const key = p.username === username ? 'me' : p.userId;
+      if (markers[key]) {
+        map.flyTo(markers[key].getLatLng(), 15);
+        if (key !== 'me') markers[key].openPopup();
+      }
+    });
     const nameSpan = document.createElement('span');
     nameSpan.innerText = `${idx + 1}. ${p.username}`;
     const scoreSpan = document.createElement('span');
