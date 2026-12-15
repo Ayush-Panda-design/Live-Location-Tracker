@@ -26,10 +26,17 @@ const io = new Server(server, {
 const pubClient = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
 const subClient = pubClient.duplicate();
 
-Promise.all([pubClient.connect(), subClient.connect()]).then(() => {
-  io.adapter(createAdapter(pubClient, subClient));
-  console.log('Redis Adapter connected to Socket.io');
-});
+pubClient.on('error', (err) => console.error('Redis pubClient error:', err.message));
+subClient.on('error', (err) => console.error('Redis subClient error:', err.message));
+
+Promise.all([pubClient.connect(), subClient.connect()])
+  .then(() => {
+    io.adapter(createAdapter(pubClient, subClient));
+    console.log('Redis Adapter connected to Socket.io');
+  })
+  .catch((err) => {
+    console.error('Redis connection failed (Socket.io running without Redis adapter):', err.message);
+  });
 
 // Middleware
 app.use(cors());
@@ -44,31 +51,53 @@ mongoose.connect(process.env.MONGODB_URI)
 // Auth Routes
 app.post('/api/auth/signup', async (req, res) => {
   try {
-    const { username, email, password } = req.body;
-    
-    // Password Rule: Min 8 chars, 1 letter, 1 number
-    const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,}$/;
+    const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!rawUsername || !rawEmail || !password) {
+      return res.status(400).json({ error: 'Username, email, and password are required.' });
+    }
+
+    // Password Rule: Min 8 chars, at least 1 letter and 1 number (any characters allowed)
+    const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
     if (!passwordRegex.test(password)) {
       return res.status(400).json({ error: 'Password must be at least 8 characters long and contain at least one letter and one number.' });
     }
 
-    const existingUser = await User.findOne({ $or: [{ username }, { email }] });
-    if (existingUser) return res.status(400).json({ error: 'Username or email already exists' });
+    if (!process.env.JWT_SECRET) {
+      console.error('Signup Error: JWT_SECRET is not configured');
+      return res.status(500).json({ error: 'Server configuration error: JWT_SECRET is missing.' });
+    }
+
+    const existingUser = await User.findOne({ $or: [{ username: rawUsername }, { email: rawEmail }] });
+    if (existingUser) {
+      return res.status(400).json({ error: 'Username or email already exists' });
+    }
 
     const hashedPassword = await bcrypt.hash(password, 10);
-    const user = new User({ username, email, password: hashedPassword });
+    const user = new User({ username: rawUsername, email: rawEmail, password: hashedPassword });
     await user.save();
 
     const token = jwt.sign({ userId: user._id, username: user.username }, process.env.JWT_SECRET, { expiresIn: '24h' });
     res.json({ token, username: user.username });
   } catch (error) {
-    res.status(500).json({ error: 'Signup failed' });
+    console.error('Signup Error:', error);
+    if (error.code === 11000) {
+      return res.status(400).json({ error: 'Username or email already exists' });
+    }
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ error: error.message });
+    }
+    res.status(500).json({ error: error.message || 'Signup failed' });
   }
 });
 
 app.post('/api/auth/login', async (req, res) => {
   try {
-    const { username, email, password } = req.body;
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     const user = await User.findOne({
       $or: [{ username }, { email }]
