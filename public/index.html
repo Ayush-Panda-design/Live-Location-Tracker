@@ -10,14 +10,46 @@
 </head>
 <body>
   <div class="header">
-    <h1>Live Location Tracker</h1>
-    <div>
+    <h1>Live Location Tracker <span class="chaos-badge">CHAOS MODE</span></h1>
+    <div class="header-actions">
+      <button id="soundToggleBtn" class="btn-secondary" title="Toggle sound effects">🔊 Sound ON</button>
       <span id="welcomeMsg"></span>
       <button id="logoutBtn">Logout</button>
     </div>
   </div>
-  
-  <div id="map"></div>
+
+  <div class="map-wrapper">
+    <div id="map"></div>
+
+    <!-- Live Prank Toast -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <!-- Floating Leaderboard & Feed -->
+    <div id="gamePanel" class="game-panel">
+      <div class="game-panel-header">
+        <span>🏆 Chaos Board</span>
+        <button id="togglePanelBtn" class="panel-toggle">−</button>
+      </div>
+      <div id="gamePanelBody" class="game-panel-body">
+        <div id="leaderboardList" class="leaderboard-list">
+          <div class="empty-note">Waiting for players...</div>
+        </div>
+        <div class="feed-title">Recent Chaos</div>
+        <div id="chaosFeed" class="chaos-feed">
+          <div class="empty-note">Tap any friend's pin to prank them!</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Funny Status Bar -->
+    <div class="status-bar">
+      <span class="status-label">My vibe:</span>
+      <button class="status-pill" data-status="☕ Looking for chai">☕ Chai</button>
+      <button class="status-pill" data-status="🍕 I have snacks">🍕 Snacks</button>
+      <button class="status-pill" data-status="👻 Pretending to work">👻 Busy</button>
+      <button class="status-pill" data-status="🏃 Running late">🏃 Late</button>
+    </div>
+  </div>
 
   <!-- Leaflet JS -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

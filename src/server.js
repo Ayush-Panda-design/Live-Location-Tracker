@@ -168,29 +168,177 @@ io.use((socket, next) => {
   }
 });
 
+// Game State (Pie Throw + Honk + Auto-Roast)
+const playerStats = new Map();
+const PRANK_TYPES = {
+  pie: { emoji: '🥧', verb: 'splatted a pie on', sound: 'splat' },
+  honk: { emoji: '📢', verb: 'HONKED at', sound: 'honk' },
+  banana: { emoji: '🍌', verb: 'dropped a banana peel under', sound: 'boing' },
+  pigeon: { emoji: '🐦', verb: 'sent a tactical pigeon to', sound: 'chirp' },
+};
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getOrCreatePlayer(userId, username) {
+  if (!playerStats.has(userId)) {
+    playerStats.set(userId, {
+      userId,
+      username,
+      hitsGiven: 0,
+      hitsReceived: 0,
+      roast: '📍 Just spawned',
+      customStatus: '',
+      lastLat: null,
+      lastLng: null,
+      lastTime: 0,
+      lastMovedAt: Date.now(),
+      lastMovedLat: null,
+      lastMovedLng: null,
+      lastPrankAt: 0,
+    });
+  }
+  const p = playerStats.get(userId);
+  p.username = username;
+  return p;
+}
+
+function getLeaderboard() {
+  return Array.from(playerStats.values())
+    .map((p) => ({
+      userId: p.userId,
+      username: p.username,
+      hitsGiven: p.hitsGiven,
+      hitsReceived: p.hitsReceived,
+      roast: p.roast,
+      customStatus: p.customStatus,
+    }))
+    .sort((a, b) => b.hitsGiven - a.hitsGiven || a.hitsReceived - b.hitsReceived)
+    .slice(0, 8);
+}
+
+function computeAutoRoast(player, lat, lng, now) {
+  if (player.lastMovedLat === null) {
+    player.lastMovedLat = lat;
+    player.lastMovedLng = lng;
+    player.lastMovedAt = now;
+    player.lastLat = lat;
+    player.lastLng = lng;
+    player.lastTime = now;
+    return '📍 Ready for chaos';
+  }
+
+  const stepDist = haversineMeters(player.lastLat, player.lastLng, lat, lng);
+  const dtSec = Math.max((now - player.lastTime) / 1000, 0.1);
+  const speedKmh = (stepDist / dtSec) * 3.6;
+
+  const anchorDist = haversineMeters(player.lastMovedLat, player.lastMovedLng, lat, lng);
+  if (anchorDist > 15) {
+    player.lastMovedLat = lat;
+    player.lastMovedLng = lng;
+    player.lastMovedAt = now;
+  }
+
+  player.lastLat = lat;
+  player.lastLng = lng;
+  player.lastTime = now;
+
+  if (speedKmh > 30 && dtSec >= 1) {
+    return '🚀 Running from responsibilities';
+  }
+  if (now - player.lastMovedAt > 180000) {
+    return '🛋️ Certified Couch Potato';
+  }
+  if (anchorDist > 15) {
+    return '🏃 Actually touching grass';
+  }
+  return player.roast || '📍 Chilling';
+}
+
 // Socket.io Events
 io.on('connection', (socket) => {
-  console.log(`User connected: ${socket.user.username} (${socket.id})`);
+  const { userId, username } = socket.user;
+  console.log(`User connected: ${username} (${socket.id})`);
+
+  const player = getOrCreatePlayer(userId, username);
+  socket.emit('game-leaderboard', getLeaderboard());
 
   socket.on('send-location', async (data) => {
-    if (!data.lat || !data.lng) return;
+    if (typeof data?.lat !== 'number' || typeof data?.lng !== 'number') return;
+
+    const now = Date.now();
+    const roast = computeAutoRoast(player, data.lat, data.lng, now);
+    if (roast !== player.roast) {
+      player.roast = roast;
+      io.emit('player-status', {
+        userId,
+        username,
+        roast: player.roast,
+        customStatus: player.customStatus,
+      });
+    }
 
     const locationData = {
-      userId: socket.user.userId,
-      username: socket.user.username,
+      userId,
+      username,
       lat: data.lat,
       lng: data.lng,
-      timestamp: Date.now()
+      timestamp: now
     };
 
     // Send to Kafka
     await sendLocationUpdate(locationData);
   });
 
+  socket.on('throw-prank', ({ targetUserId, type }) => {
+    const prank = PRANK_TYPES[type];
+    if (!prank || !targetUserId || targetUserId === userId) return;
+
+    const now = Date.now();
+    if (now - player.lastPrankAt < 1200) return; // 1.2s anti-spam cooldown
+    player.lastPrankAt = now;
+
+    const target = playerStats.get(targetUserId);
+    if (!target) return;
+
+    player.hitsGiven += 1;
+    target.hitsReceived += 1;
+
+    io.emit('prank-event', {
+      fromUserId: userId,
+      fromUsername: username,
+      targetUserId,
+      targetUsername: target.username,
+      type,
+      emoji: prank.emoji,
+      sound: prank.sound,
+      message: `${prank.emoji} ${username} ${prank.verb} ${target.username}!`,
+      leaderboard: getLeaderboard(),
+    });
+  });
+
+  socket.on('set-status', (statusText) => {
+    if (typeof statusText !== 'string') return;
+    player.customStatus = statusText.trim().slice(0, 40);
+    io.emit('player-status', {
+      userId,
+      username,
+      roast: player.roast,
+      customStatus: player.customStatus,
+    });
+  });
+
   socket.on('disconnect', () => {
-    console.log(`User disconnected: ${socket.user.username}`);
-    // Optional: Notify others that user is offline to remove marker
-    io.emit('user-disconnected', { userId: socket.user.userId });
+    console.log(`User disconnected: ${username}`);
+    io.emit('user-disconnected', { userId });
   });
 });
 
