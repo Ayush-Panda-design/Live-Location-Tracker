@@ -43,10 +43,29 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '../public')));
 
-// Connect to MongoDB
-mongoose.connect(process.env.MONGODB_URI)
-  .then(() => console.log('MongoDB connected'))
-  .catch(err => console.error('MongoDB connection error:', err));
+// Connect to MongoDB (cached & awaited for both persistent and serverless environments)
+let dbConnectPromise = null;
+async function connectDB() {
+  if (mongoose.connection.readyState === 1) return;
+  if (!process.env.MONGODB_URI) {
+    throw new Error('Server configuration error: MONGODB_URI is missing.');
+  }
+  if (!dbConnectPromise) {
+    dbConnectPromise = mongoose
+      .connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 })
+      .then((conn) => {
+        console.log('MongoDB connected');
+        return conn;
+      })
+      .catch((err) => {
+        dbConnectPromise = null;
+        throw err;
+      });
+  }
+  await dbConnectPromise;
+}
+
+connectDB().catch((err) => console.error('MongoDB connection error:', err.message));
 
 // Auth Routes
 app.post('/api/auth/signup', async (req, res) => {
@@ -69,6 +88,8 @@ app.post('/api/auth/signup', async (req, res) => {
       console.error('Signup Error: JWT_SECRET is not configured');
       return res.status(500).json({ error: 'Server configuration error: JWT_SECRET is missing.' });
     }
+
+    await connectDB();
 
     const existingUser = await User.findOne({ $or: [{ username: rawUsername }, { email: rawEmail }] });
     if (existingUser) {
@@ -95,6 +116,8 @@ app.post('/api/auth/signup', async (req, res) => {
 
 app.post('/api/auth/login', async (req, res) => {
   try {
+    await connectDB();
+
     const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
